@@ -1,0 +1,660 @@
+
+<!DOCTYPE html>
+<html lang="ar">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no">
+<title>RED RACER</title>
+<style>
+*{box-sizing:border-box}
+body{
+ margin:0;background:#17251b;color:white;
+ font-family:Arial;overflow:hidden;
+ user-select:none;touch-action:none
+}
+#game{display:block;width:100vw;height:100dvh}
+.hud{
+ position:absolute;top:12px;left:12px;right:12px;
+ display:flex;justify-content:space-between;
+ pointer-events:none;font-weight:bold;
+ text-shadow:2px 2px 4px black
+}
+.controls{
+ position:absolute;bottom:20px;left:0;right:0;
+ display:flex;justify-content:space-around;
+ gap:8px;padding:0 10px
+}
+button{
+ border:2px solid #ffffff70;border-radius:15px;
+ background:#161b20dd;color:white;
+ font-size:17px;font-weight:bold;
+ padding:17px 10px;min-width:65px;
+ touch-action:none
+}
+button:active{background:#e52d36}
+#overlay{
+ position:absolute;inset:0;background:#000b;
+ display:flex;align-items:center;justify-content:center;
+ text-align:center
+}
+.panel{background:#202830;padding:28px;border-radius:20px}
+#overlay button{background:#d51e2c}
+</style>
+</head>
+<body>
+
+<canvas id="game"></canvas>
+
+<div class="hud">
+ <div>🏁 RED RACER</div>
+ <div>النقاط: <span id="score">0</span></div>
+ <div>السرعة: <span id="speed">0</span></div>
+</div>
+
+<div class="controls">
+ <button id="left">⬅ يسار</button>
+ <button id="slow">فرامل</button>
+ <button id="go">🚀 تسارع</button>
+ <button id="right">يمين ➡</button>
+</div>
+
+<div id="overlay">
+ <div class="panel">
+  <h1>🏎️ RED RACER</h1>
+  <p>تجاوز الحواجز واجمع أكبر عدد من النقاط!</p>
+  <button id="start">ابدأ اللعب</button>
+ </div>
+</div>
+
+<script>
+const canvas=document.getElementById("game");
+const ctx=canvas.getContext("2d");
+
+let W,H,road,carX=0,speed=0,score=0;
+let playing=false;
+let obstacles=[],lines=[],trees=[],stations=[];
+let steer=0,accelerate=false,brake=false;
+let last=0,stationTimer=0;
+
+function resize(){
+ const dpr=Math.min(devicePixelRatio||1,2);
+ W=innerWidth;H=innerHeight;
+ canvas.width=W*dpr;
+ canvas.height=H*dpr;
+ canvas.style.width=W+"px";
+ canvas.style.height=H+"px";
+ ctx.setTransform(dpr,0,0,dpr,0,0);
+ road=W*.62;
+}
+addEventListener("resize",resize);
+resize();
+
+function bind(id,down,up){
+ const b=document.getElementById(id);
+ b.addEventListener("pointerdown",e=>{
+  e.preventDefault();down();
+ });
+ b.addEventListener("pointerup",e=>{e.preventDefault();up()});
+ b.addEventListener("pointercancel",up);
+ b.addEventListener("pointerleave",up);
+}
+bind("left",()=>steer=-1,()=>{if(steer===-1)steer=0});
+bind("right",()=>steer=1,()=>{if(steer===1)steer=0});
+bind("go",()=>accelerate=true,()=>accelerate=false);
+bind("slow",()=>brake=true,()=>brake=false);
+
+addEventListener("keydown",e=>{
+ if(e.key==="ArrowLeft"||e.key==="a")steer=-1;
+ if(e.key==="ArrowRight"||e.key==="d")steer=1;
+ if(e.key==="ArrowUp"||e.key==="w")accelerate=true;
+ if(e.key==="ArrowDown"||e.key==="s")brake=true;
+});
+addEventListener("keyup",e=>{
+ if(["ArrowLeft","a","ArrowRight","d"].includes(e.key))steer=0;
+ if(["ArrowUp","w"].includes(e.key))accelerate=false;
+ if(["ArrowDown","s"].includes(e.key))brake=false;
+});
+
+function reset(){
+ carX=0;speed=0;score=0;
+ obstacles=[];lines=[];trees=[];stations=[];
+ stationTimer=0;
+
+ for(let i=0;i<12;i++)lines.push(i*100);
+
+ for(let i=0;i<18;i++){
+  trees.push({
+   y:i*100,
+   side:i%2?1:-1,
+   size:.75+Math.random()*.45
+  });
+ }
+}
+
+function roadDraw(){
+ const cx=W/2;
+
+ // الأرض والعشب
+ ctx.fillStyle="#28642d";
+ ctx.fillRect(0,0,W,H);
+
+ for(let i=0;i<40;i++){
+  let y=(i*75+score*2)%(H+40);
+  ctx.fillStyle=i%2?"#28612b":"#347c35";
+  ctx.fillRect(0,y,W,3);
+ }
+
+ // الطريق
+ ctx.fillStyle="#303337";
+ ctx.fillRect(cx-road/2,0,road,H);
+
+ // ملمس الأسفلت
+ for(let i=0;i<80;i++){
+  let x=cx-road/2+((i*73)%road);
+  let y=(i*91+score*1.5)%(H+20);
+  ctx.fillStyle="#414449";
+  ctx.fillRect(x,y,2,2);
+ }
+
+ // حواف الطريق
+ ctx.fillStyle="#eee5ca";
+ ctx.fillRect(cx-road/2,0,5,H);
+ ctx.fillRect(cx+road/2-5,0,5,H);
+
+ // الخطوط الصفراء
+ ctx.fillStyle="#f0c32b";
+ ctx.fillRect(cx-road/2+12,0,3,H);
+ ctx.fillRect(cx+road/2-15,0,3,H);
+
+ // خطوط المسارات البيضاء
+ ctx.fillStyle="#f4f4ed";
+ lines.forEach(y=>{
+  ctx.fillRect(cx-3,y,6,48);
+  ctx.fillRect(cx-road/4-2,y,4,35);
+  ctx.fillRect(cx+road/4-2,y,4,35);
+ });
+}
+
+// شجرة أكثر تفصيلاً
+function drawTree(x,y,size){
+ ctx.save();
+ ctx.translate(x,y);
+ ctx.scale(size,size);
+
+ // ظل الشجرة
+ ctx.fillStyle="#152b18a0";
+ ctx.beginPath();
+ ctx.ellipse(8,8,25,12,0,0,Math.PI*2);
+ ctx.fill();
+
+ // جذع الشجرة
+ ctx.fillStyle="#54351e";
+ ctx.fillRect(-5,-5,10,40);
+
+ ctx.fillStyle="#79502d";
+ ctx.fillRect(-2,-4,3,34);
+
+ // فروع
+ ctx.strokeStyle="#56391f";
+ ctx.lineWidth=5;
+ ctx.beginPath();
+ ctx.moveTo(0,12);
+ ctx.lineTo(-13,-10);
+ ctx.moveTo(0,9);
+ ctx.lineTo(14,-14);
+ ctx.stroke();
+
+ // أوراق متعددة الطبقات
+ const leaves=[
+  [-13,-24,17,"#164a24"],
+  [12,-25,18,"#205e2b"],
+  [0,-37,19,"#327b37"],
+  [-7,-45,12,"#3c873d"],
+  [9,-43,12,"#27692f"],
+  [0,-25,17,"#24652c"]
+ ];
+
+ leaves.forEach(([a,b,r,c])=>{
+  ctx.fillStyle=c;
+  ctx.beginPath();
+  ctx.arc(a,b,r,0,Math.PI*2);
+  ctx.fill();
+ });
+
+ // لمعة الأوراق
+ ctx.fillStyle="#70a64a";
+ ctx.beginPath();
+ ctx.arc(-7,-43,5,0,Math.PI*2);
+ ctx.fill();
+
+ ctx.restore();
+}
+
+// سيارة رياضية حمراء مفصلة
+function drawCar(x,y){
+ ctx.save();
+ ctx.translate(x,y);
+
+ // الظل
+ ctx.fillStyle="#0009";
+ ctx.beginPath();
+ ctx.ellipse(3,8,40,62,0,0,Math.PI*2);
+ ctx.fill();
+
+ // الإطارات
+ ctx.fillStyle="#090a0b";
+ ctx.beginPath();
+ ctx.roundRect(-39,-39,13,31,4);
+ ctx.roundRect(26,-39,13,31,4);
+ ctx.roundRect(-39,24,13,29,4);
+ ctx.roundRect(26,24,13,29,4);
+ ctx.fill();
+
+ // تفاصيل الجنوط
+ ctx.fillStyle="#8c9298";
+ [-32,33].forEach(wx=>{
+  [-29,37].forEach(wy=>{
+   ctx.beginPath();
+   ctx.arc(wx,wy,4,0,Math.PI*2);
+   ctx.fill();
+  });
+ });
+
+ // جسم السيارة
+ let body=ctx.createLinearGradient(-35,0,35,0);
+ body.addColorStop(0,"#790c15");
+ body.addColorStop(.25,"#d8202d");
+ body.addColorStop(.5,"#f13b43");
+ body.addColorStop(.8,"#c71320");
+ body.addColorStop(1,"#6c0912");
+
+ ctx.fillStyle=body;
+ ctx.beginPath();
+ ctx.moveTo(-22,-61);
+ ctx.quadraticCurveTo(-33,-56,-33,-37);
+ ctx.lineTo(-34,38);
+ ctx.quadraticCurveTo(-31,55,-20,59);
+ ctx.lineTo(20,59);
+ ctx.quadraticCurveTo(31,55,34,38);
+ ctx.lineTo(33,-37);
+ ctx.quadraticCurveTo(33,-56,22,-61);
+ ctx.closePath();
+ ctx.fill();
+
+ // جوانب الهيكل
+ ctx.fillStyle="#a50e19";
+ ctx.fillRect(-29,-35,5,72);
+ ctx.fillRect(24,-35,5,72);
+
+ // غطاء المحرك
+ ctx.fillStyle="#e52b37";
+ ctx.beginPath();
+ ctx.moveTo(-23,-55);
+ ctx.lineTo(23,-55);
+ ctx.lineTo(27,-17);
+ ctx.lineTo(-27,-17);
+ ctx.closePath();
+ ctx.fill();
+
+ // خطوط غطاء المحرك
+ ctx.strokeStyle="#9e111b";
+ ctx.lineWidth=1;
+ ctx.beginPath();
+ ctx.moveTo(-15,-50);ctx.lineTo(-13,-22);
+ ctx.moveTo(15,-50);ctx.lineTo(13,-22);
+ ctx.stroke();
+
+ // الزجاج الأمامي الأسود
+ let glass=ctx.createLinearGradient(0,-13,0,20);
+ glass.addColorStop(0,"#182c3b");
+ glass.addColorStop(.5,"#060b11");
+ glass.addColorStop(1,"#202e3a");
+
+ ctx.fillStyle=glass;
+ ctx.beginPath();
+ ctx.moveTo(-24,-13);
+ ctx.quadraticCurveTo(-22,-20,0,-20);
+ ctx.quadraticCurveTo(22,-20,24,-13);
+ ctx.lineTo(19,17);
+ ctx.quadraticCurveTo(0,22,-19,17);
+ ctx.closePath();
+ ctx.fill();
+
+ // انعكاس الزجاج
+ ctx.strokeStyle="#627b8e";
+ ctx.lineWidth=2;
+ ctx.beginPath();
+ ctx.moveTo(-16,-12);ctx.lineTo(-8,10);
+ ctx.moveTo(15,-12);ctx.lineTo(10,3);
+ ctx.stroke();
+
+ // السقف
+ ctx.fillStyle="#b91521";
+ ctx.beginPath();
+ ctx.moveTo(-19,22);
+ ctx.lineTo(19,22);
+ ctx.lineTo(18,34);
+ ctx.lineTo(-18,34);
+ ctx.closePath();
+ ctx.fill();
+
+ // الزجاج الخلفي
+ ctx.fillStyle="#070d14";
+ ctx.beginPath();
+ ctx.moveTo(-19,36);
+ ctx.lineTo(19,36);
+ ctx.lineTo(22,48);
+ ctx.lineTo(-22,48);
+ ctx.closePath();
+ ctx.fill();
+
+ // انعكاس خلفي
+ ctx.strokeStyle="#3d5263";
+ ctx.beginPath();
+ ctx.moveTo(-14,38);ctx.lineTo(-8,45);
+ ctx.stroke();
+
+ // جناح خلفي
+ ctx.fillStyle="#141414";
+ ctx.fillRect(-34,51,68,6);
+ ctx.fillRect(-28,47,5,10);
+ ctx.fillRect(23,47,5,10);
+
+ // الأنوار الخلفية
+ ctx.fillStyle="#ff2534";
+ ctx.fillRect(-27,48,13,6);
+ ctx.fillRect(14,48,13,6);
+
+ ctx.fillStyle="#ff9b86";
+ ctx.fillRect(-25,49,5,2);
+ ctx.fillRect(20,49,5,2);
+
+ // لوحة السيارة
+ ctx.fillStyle="#e5e5e5";
+ ctx.fillRect(-10,53,20,5);
+ ctx.fillStyle="#252525";
+ ctx.font="4px Arial";
+ ctx.fillText("RACER",-8,57);
+
+ // الأنوار الأمامية
+ ctx.fillStyle="#fff3cc";
+ ctx.fillRect(-25,-57,12,5);
+ ctx.fillRect(13,-57,12,5);
+
+ // المرايات
+ ctx.fillStyle="#252525";
+ ctx.beginPath();
+ ctx.roundRect(-38,-20,8,12,3);
+ ctx.roundRect(30,-20,8,12,3);
+ ctx.fill();
+
+ // خطوط جانبية
+ ctx.strokeStyle="#f36b70";
+ ctx.lineWidth=1;
+ ctx.beginPath();
+ ctx.moveTo(-28,5);ctx.lineTo(-28,32);
+ ctx.moveTo(28,5);ctx.lineTo(28,32);
+ ctx.stroke();
+
+ ctx.restore();
+}
+
+// الحواجز الأصغر
+function drawObstacle(o){
+ const x=W/2+o.x;
+ const y=o.y;
+
+ ctx.save();
+ ctx.translate(x,y);
+ ctx.scale(.78,.78);
+
+ if(o.type===0){
+  ctx.fillStyle="#171717";
+  ctx.fillRect(-33,21,66,7);
+
+  ctx.fillStyle="#dedbd0";
+  ctx.fillRect(-33,0,66,23);
+
+  ctx.fillStyle="#e32a26";
+  for(let i=0;i<4;i++){
+   ctx.save();
+   ctx.translate(-25+i*17,0);
+   ctx.rotate(-.55);
+   ctx.fillRect(0,0,8,24);
+   ctx.restore();
+  }
+ }else if(o.type===1){
+  for(let i=-1;i<=1;i++){
+   ctx.fillStyle="#e87521";
+   ctx.beginPath();
+   ctx.moveTo(i*22,0);
+   ctx.lineTo(i*22-8,27);
+   ctx.lineTo(i*22+8,27);
+   ctx.fill();
+
+   ctx.fillStyle="#fff";
+   ctx.fillRect(i*22-5,18,10,3);
+  }
+ }else{
+  ctx.fillStyle="#d5a538";
+  ctx.fillRect(-22,0,44,29);
+  ctx.fillStyle="#3b3021";
+  ctx.fillRect(-18,7,36,5);
+  ctx.fillRect(-18,19,36,5);
+ }
+ ctx.restore();
+}
+
+// محطة وقود على جانب الطريق
+function drawStation(s){
+ const side=s.side;
+ const x=W/2+side*(road/2+68);
+ const y=s.y;
+
+ ctx.save();
+ ctx.translate(x,y);
+
+ // ظل المحطة
+ ctx.fillStyle="#0005";
+ ctx.beginPath();
+ ctx.ellipse(0,65,62,15,0,0,Math.PI*2);
+ ctx.fill();
+
+ // مبنى المحطة
+ ctx.fillStyle="#c9c5ae";
+ ctx.fillRect(-38,12,76,52);
+
+ // جدران
+ ctx.fillStyle="#eee6d4";
+ ctx.fillRect(-34,17,68,42);
+
+ // واجهة زجاجية
+ ctx.fillStyle="#243a48";
+ ctx.fillRect(-29,24,24,23);
+ ctx.fillRect(5,24,24,23);
+
+ ctx.strokeStyle="#aebbc1";
+ ctx.lineWidth=2;
+ ctx.strokeRect(-29,24,24,23);
+ ctx.strokeRect(5,24,24,23);
+
+ // باب
+ ctx.fillStyle="#795c40";
+ ctx.fillRect(-2,27,7,32);
+
+ // سقف المحطة
+ ctx.fillStyle="#d51f29";
+ ctx.beginPath();
+ ctx.moveTo(-46,12);
+ ctx.lineTo(-39,-5);
+ ctx.lineTo(39,-5);
+ ctx.lineTo(46,12);
+ ctx.closePath();
+ ctx.fill();
+
+ // مظلة الوقود
+ ctx.fillStyle="#e4e1d5";
+ ctx.fillRect(-59,-22,118,8);
+ ctx.fillStyle="#d51e2a";
+ ctx.fillRect(-59,-30,118,9);
+
+ // أعمدة المظلة
+ ctx.fillStyle="#dedbd1";
+ ctx.fillRect(-53,-22,6,40);
+ ctx.fillRect(47,-22,6,40);
+
+ // لوحة المحطة
+ ctx.fillStyle="#151515";
+ ctx.fillRect(-25,-50,50,15);
+ ctx.fillStyle="#ffdf48";
+ ctx.font="bold 9px Arial";
+ ctx.textAlign="center";
+ ctx.fillText("FUEL",0,-39);
+
+ // مضخات الوقود
+ for(let i=-1;i<=1;i++){
+  const px=i*30;
+
+  ctx.fillStyle="#ece9df";
+  ctx.fillRect(px-8,-8,16,27);
+
+  ctx.fillStyle="#252c32";
+  ctx.fillRect(px-5,-4,10,7);
+
+  ctx.fillStyle="#d9212b";
+  ctx.fillRect(px-6,10,12,3);
+
+  ctx.strokeStyle="#252525";
+  ctx.lineWidth=2;
+  ctx.beginPath();
+  ctx.moveTo(px+7,0);
+  ctx.lineTo(px+13,7);
+  ctx.lineTo(px+13,17);
+  ctx.stroke();
+ }
+
+ ctx.restore();
+}
+
+function spawn(){
+ // حواجز أقل من النسخة السابقة
+ if(Math.random()<.012){
+  obstacles.push({
+   x:(Math.random()-.5)*road*.70,
+   y:-50,
+   type:Math.floor(Math.random()*3),
+   passed:false
+  });
+ }
+
+ // محطة تظهر من وقت لآخر
+ stationTimer++;
+ if(stationTimer>900+Math.random()*500){
+  stations.push({
+   y:-120,
+   side:Math.random()<.5?-1:1
+  });
+  stationTimer=0;
+ }
+}
+
+function update(dt){
+ if(!playing)return;
+
+ if(accelerate)speed=Math.min(speed+.06*dt,12);
+ else speed=Math.max(speed-.015*dt,4);
+
+ if(brake)speed=Math.max(speed-.12*dt,0);
+
+ carX+=steer*speed*.7*dt;
+ carX=Math.max(-road*.36,Math.min(road*.36,carX));
+
+ lines=lines.map(y=>(y+speed*dt+H)%(H+100));
+
+ // حركة الأشجار
+ trees.forEach(t=>t.y+=speed*dt);
+ trees=trees.filter(t=>t.y<H+100);
+
+ if(trees.length<18){
+  trees.push({
+   y:-80,
+   side:Math.random()<.5?-1:1,
+   size:.75+Math.random()*.45
+  });
+ }
+
+ // ظهور العوائق والمحطات
+ spawn();
+
+ obstacles.forEach(o=>{
+  o.y+=speed*dt;
+
+  if(!o.hit&&o.y>H-160&&o.y<H-45&&
+     Math.abs(o.x-carX)<39){
+   endGame();
+  }
+
+  if(!o.passed&&o.y>H-80){
+   o.passed=true;
+   score+=10;
+  }
+ });
+ obstacles=obstacles.filter(o=>o.y<H+60);
+
+ stations.forEach(s=>s.y+=speed*dt);
+ stations=stations.filter(s=>s.y<H+150);
+
+ score+=Math.floor(speed*dt*.02);
+ document.getElementById("score").textContent=score;
+ document.getElementById("speed").textContent=Math.round(speed*10);
+}
+
+function render(){
+ roadDraw();
+
+ // الأشجار خلف المحطات
+ trees.forEach(t=>{
+  drawTree(
+   W/2+t.side*(road/2+30),
+   t.y,
+   t.size
+  );
+ });
+
+ stations.forEach(drawStation);
+ obstacles.forEach(drawObstacle);
+
+ drawCar(W/2+carX,H-115);
+}
+
+function endGame(){
+ playing=false;
+ document.querySelector(".panel").innerHTML=`
+ <h1>💥 انتهت اللعبة</h1>
+ <h2>نقاطك: ${score}</h2>
+ <button onclick="startGame()">العب مرة ثانية</button>`;
+ document.getElementById("overlay").style.display="flex";
+}
+
+function startGame(){
+ reset();
+ playing=true;
+ document.getElementById("overlay").style.display="none";
+ last=performance.now();
+}
+
+function loop(now){
+ let dt=Math.min((now-last)/16.67,2);
+ last=now;
+ update(dt);
+ render();
+ requestAnimationFrame(loop);
+}
+
+document.getElementById("start").onclick=startGame;
+
+reset();
+requestAnimationFrame(loop);
+</script>
+</body>
+</html>
